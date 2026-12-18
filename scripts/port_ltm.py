@@ -41,6 +41,13 @@ W4 = Path.home() / "Downloads" / "Long Term Manure Project Input Data.xlsx"
 W4_RATE_KG, MANURE_TARGET_MG = 5200.0, 52.0
 
 TRTS = ("52A", "fert", "control")
+#: All eight [P1] 2.2 treatments (data/ltm/management_trt8.csv; model/ltm/TxtInOut_trt8).
+#: A = manure every fall 2012-2019; B = every other fall starting 2012 ([P1] Table 2, Fig. 1).
+TRTS_ALL = ("52A", "36A", "18A", "52B", "36B", "18B", "fert", "control")
+#: target manure rate, Mg DM/ha ([P1] 2.2), and the falls it is applied
+MANURE_RATE = {"52A": 52.0, "36A": 36.0, "18A": 18.0, "52B": 52.0, "36B": 36.0, "18B": 18.0}
+MANURE_YEARS = {t: (range(2012, 2020) if t.endswith("A") else (2012, 2014, 2016, 2018))
+                for t in MANURE_RATE}
 LB_AC = 1.12085          # lb/ac -> kg/ha
 TON_AC = 2.24170         # short ton/ac -> Mg/ha
 CWT_AC = 0.112085        # cwt/ac -> Mg/ha
@@ -62,13 +69,34 @@ MANURE_T1 = {
 # rate x concentration in [W1] "Summary" (e.g. 2012: 864 vs 769.6); the applied amount wins.
 MANURE_N_52A = {2012: 864, 2013: 1234, 2014: 677, 2015: 871, 2016: 659, 2017: 684,
                 2018: 581, 2019: 735}
-# [P1] Table 2: synthetic fertilizer N (kg N/ha) by year
+#: [P1] Table 2, manure N applied (kg N/ha), every manured treatment (reference only:
+#: n_applied_p1; the model applies the target rate, rule 11)
+MANURE_N_P1 = {
+    "52A": MANURE_N_52A,
+    "36A": {2012: 548, 2013: 788, 2014: 471, 2015: 582, 2016: 450, 2017: 477, 2018: 386, 2019: 486},
+    "18A": {2012: 285, 2013: 417, 2014: 211, 2015: 288, 2016: 222, 2017: 232, 2018: 196, 2019: 213},
+    "52B": {2012: 858, 2014: 675, 2016: 689, 2018: 568},
+    "36B": {2012: 527, 2014: 458, 2016: 437, 2018: 390},
+    "18B": {2012: 297, 2014: 233, 2016: 227, 2018: 191},
+}
+# [P1] Table 2: synthetic fertilizer N (kg N/ha) by year ("--" = none). Lower manure rates
+# mineralise less, so the trial applied more urea to them (user, 2026-12-15).
 FERT_N = {
     "52A":     {2013: 62, 2016: 45, 2017: 38},
     "fert":    {2013: 81, 2014: 75, 2015: 107, 2016: 365, 2017: 136, 2018: 115, 2019: 147,
                 2020: 89},
     "control": {},
+    "36A":     {2013: 62, 2016: 45, 2017: 53, 2019: 25},
+    "18A":     {2013: 62, 2014: 75, 2015: 11, 2016: 96, 2017: 124, 2018: 35, 2019: 112},
+    "52B":     {2013: 62, 2016: 94, 2017: 72, 2018: 24, 2019: 22},
+    "36B":     {2013: 62, 2014: 45, 2016: 153, 2017: 79, 2018: 69, 2019: 82},
+    "18B":     {2013: 62, 2014: 75, 2015: 53, 2016: 208, 2017: 117, 2018: 90, 2019: 124},
 }
+#: [P1] Table 2 cumulative fertilizer N, checked in management() to +-1 kg (the yearly values
+#: of 18A, 36A, 52A and 52B sum 1 kg above the printed totals: rounding). Fertilizer's printed
+#: 1026 is 2013-2019 only: with 2020's 89 its rows sum to 1115.
+FERT_N_CUM = {"18A": 514, "36A": 184, "52A": 144, "18B": 729, "36B": 490, "52B": 273,
+              "fert": 1026 + 89}
 # [P1] Table S1 (saj220599-sup-0001-tabless1-s2.docx, received 2026-10-26): fertilizer P (kg P/ha)
 # by treatment and year on this field. 52A and control received none. [P2] Table 3's 2014 figure
 # (66) disagrees with S1's 151; S1 is this field's record (its MAP-N, 0.485 x 151 = 73 kg, fits
@@ -76,6 +104,12 @@ FERT_N = {
 FERT_P_KNOWN = {
     "fert": {2013: 39, 2014: 151, 2015: 19, 2016: 98, 2017: 16, 2018: 38, 2019: 20, 2020: 59},
     "52A": {y: 0 for y in range(2013, 2021)},
+    # Table S1 for the other manure treatments ("--" = none); S1's K (18B 2016) is not modelled
+    "36A": {y: 0 for y in range(2013, 2021)},
+    "18A": {**{y: 0 for y in range(2013, 2021)}, 2014: 86},
+    "52B": {y: 0 for y in range(2013, 2021)},
+    "36B": {y: 0 for y in range(2013, 2021)},
+    "18B": {**{y: 0 for y in range(2013, 2021)}, 2014: 86, 2016: 20},
 }
 FERT_P_RANGE: dict = {}
 #: MAP 11-52-0: 0.11 kg N per kg, 0.52 P2O5 = 0.227 kg P per kg -> 0.485 kg N per kg P
@@ -106,10 +140,12 @@ def _d(s: str) -> date:
     return date.fromisoformat(s)
 
 
-def management() -> pd.DataFrame:
+def management(trts: tuple[str, ...] = TRTS) -> pd.DataFrame:
+    for trt, cum in FERT_N_CUM.items():   # transcription check against Table 2's totals
+        assert abs(sum(FERT_N[trt].values()) - cum) <= 1, (trt, sum(FERT_N[trt].values()), cum)
     rows = []
     for yr, (crop, plant, fdates, harv, note) in CROPS.items():
-        for trt in TRTS:
+        for trt in trts:
             rows.append(dict(year=yr, treatment=trt, op="plant", date=plant, crop=crop,
                              note=note, source="P1 2.6"))
             rows.append(dict(year=yr, treatment=trt, op="harvest", date=harv, crop=crop,
@@ -136,19 +172,26 @@ def management() -> pd.DataFrame:
     w4 = w4_manure()
     for yr, (dm, tn, tc, inn, orgn, p) in MANURE_T1.items():
         mon, day = MANURE_DAY
-        for trt in TRTS:
-            if trt == "52A":
+        for trt in trts:
+            if trt in MANURE_RATE and yr in MANURE_YEARS[trt]:
+                # 52A exactly as before; 18/36 scale 52A's target-rate amounts by rate/52
+                # (same W4 composition, user decision 2026-12-15)
                 mn, mp, on, op = w4[yr]
+                rate = MANURE_RATE[trt]
+                kg = W4_RATE_KG * rate / MANURE_TARGET_MG
+                src = "W4 Fertilizer application (fractions x 5,200 kg/ha); C, DM: P1 Table 1"
                 rows.append(dict(
                     year=yr, treatment=trt, op="manure", date=date(yr, mon, day).isoformat(),
-                    dm_mg_ha=MANURE_TARGET_MG, n_kg_ha=round(W4_RATE_KG * (mn + on), 1),
-                    min_n_kg_ha=round(W4_RATE_KG * mn, 1), org_n_kg_ha=round(W4_RATE_KG * on, 1),
-                    p_kg_ha=round(W4_RATE_KG * (mp + op), 1),
-                    min_p_kg_ha=round(W4_RATE_KG * mp, 1),
-                    c_kg_ha=round(MANURE_TARGET_MG * tc, 0), dm_frac_fresh=dm / 1000,
-                    n_applied_p1=MANURE_N_52A[yr],
+                    dm_mg_ha=rate, n_kg_ha=round(kg * (mn + on), 1),
+                    min_n_kg_ha=round(kg * mn, 1), org_n_kg_ha=round(kg * on, 1),
+                    p_kg_ha=round(kg * (mp + op), 1),
+                    min_p_kg_ha=round(kg * mp, 1),
+                    c_kg_ha=round(rate * tc, 0), dm_frac_fresh=dm / 1000,
+                    n_applied_p1=MANURE_N_P1[trt][yr],
                     note="target rate (user decision); dry lot, stacked; disked to 15 cm same day",
-                    source="W4 Fertilizer application (fractions x 5,200 kg/ha); C, DM: P1 Table 1"))
+                    source=src if trt == "52A" else
+                    src.replace("5,200 kg/ha", f"5,200 kg/ha x {rate:g}/52")
+                    + "; rates P1 2.2, years P1 Table 2"))
             rows.append(dict(year=yr, treatment=trt, op="tillage",
                              date=date(yr, mon, day).isoformat(), depth_mm=150,
                              note="fall disk/moldboard plow after manure; all treatments",
@@ -342,12 +385,44 @@ def nmin() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+#: [F4] user-supplied pixel reading of [P1] Fig. 4 (received 2026-12-15): per treatment and
+#: season, a value proportional to net seasonal Nmin, "scaled from 52A". Only its ratios to 52A
+#: are used: its 52A column does not track the measured 52A Nmin (2019 lowest vs second highest).
+FIG4_CSV = Path.home() / "Downloads" / "Mineral N by Treatment (scaled from Fig. 4) - Mineral N.csv"
+FIG4_TRT = {"18A": "18A", "36A": "36A", "52A": "52A", "18B": "18B", "36B": "36B", "52B": "52B",
+            "F": "fert", "C": "control"}
+
+
+def nmin_fig4(measured: pd.DataFrame) -> pd.DataFrame:
+    """Provisional per-treatment net seasonal Nmin (kg N/ha, 0-60 cm) = [F4] ratio to 52A in the
+    same season x measured 52A [W1] (user decision 2026-12-15). Validation only, never fitted."""
+    raw = pd.read_csv(FIG4_CSV, skiprows=4, encoding="utf-8-sig").dropna(subset=["Year"])
+    m52 = measured.query("treatment == '52A'").set_index("year")
+    rows = []
+    for _, rec in raw.iterrows():
+        season = int(rec["Fig. 4 year"])   # fall manure (Year) -> the next season's bars
+        for col, trt in FIG4_TRT.items():
+            ratio = float(rec[col]) / float(rec["52A"])
+            rows.append(dict(
+                year=season, treatment=trt, ratio_to_52A=round(ratio, 4),
+                meas_52A_kg_ha=round(float(m52.net_in_kg_ha[season]), 2),
+                net_in_kg_ha=round(ratio * float(m52.net_in_kg_ha[season]), 2),
+                bag_in=m52.bag_in[season], bag_out=m52.bag_out[season],
+                note=("control 2013 = the figure's topmost segment in [F4]; likely 2020"
+                      if trt == "control" and season == 2013 else ""),
+                source="F4 ratio to 52A (pixel reading of P1 Fig. 4, 0-30 cm panel per user) "
+                       "x W1 N Min 52A"))
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     layers, props = soil_initial()
+    nm = nmin()
     tables = {"management": management(), "irrigation_daily": irrigation_daily(),
               "yield": yields(), "uptake": uptake(), "soil_layers": layers,
-              "soil_props": props, "soil_series": soil_series(), "nmin": nmin()}
+              "soil_props": props, "soil_series": soil_series(), "nmin": nm,
+              "management_trt8": management(TRTS_ALL), "nmin_fig4": nmin_fig4(nm)}
     for name, df in tables.items():
         df.to_csv(OUT / f"{name}.csv", index=False)
         print(f"data/ltm/{name}.csv  {len(df)} rows")

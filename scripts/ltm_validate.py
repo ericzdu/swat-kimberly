@@ -5,7 +5,8 @@ Runs model/ltm/TxtInOut once (three treatment HRUs) and compares, per treatment 
 
 * biomass at harvest (mgt_out plant_bioms) vs measured 52A whole-plant biomass;
 * harvested yield (mgt_out op_var, dry) vs measured grain DM (barley, wheat) and sugarbeet
-  root DM (P2 Table 5, 4-yr 2-field means, so compared to the simulated 2018/2020 mean);
+  root DM (P2 Table 5, 4-yr 2-field means, compared to the simulated 2014/2018/2020 mean on
+  this field, 2014 from biomass on the plot-harvest date: sugarbeet_root_dm);
 * plant N and P uptake (hru_nb_yr) vs measured 52A uptake;
 * soil NO3 and solution P at the measured sampling dates (0-kg probe ops) vs measured
   profile NO3 and Olsen P: depth and extractant differ, so trajectories are compared by
@@ -54,6 +55,31 @@ def mgt_out(path: Path) -> pd.DataFrame:
     return pd.DataFrame(recs)
 
 
+#: Plot (yield) harvest of the 2014 beets, P2 2.6: the bulk crop was never harvested (poor field
+#: conditions; the model kills it, W4), but plot yields were taken on this date.
+PLOT_HARVEST_2014 = pd.Timestamp("2014-10-03")
+
+
+def sugarbeet_root_dm(mg: pd.DataFrame, pw: pd.DataFrame) -> dict[str, dict[int, float]]:
+    """Simulated sugarbeet root DM (t/ha) per treatment for this field's beet years 2014/2018/2020.
+
+    2018/2020: the harvest op's yield. 2014: biomass on the plot-harvest date x the simulated
+    root/biomass ratio at that HRU's 2018/2020 harvests (0.675-0.681 on 2026-11-20), since the
+    model kills the unharvested 2014 crop (yield 0). P2 Table 5's measured value is the mean of
+    2014/2016/2018/2020 over both fields (2016 = north field, not simulated), so comparing it
+    with 2018/2020 alone scored the two most N-depleted years only (2026-11-20 diagnosis).
+    """
+    pw = pw.assign(date=pd.to_datetime(dict(year=pw.yr, month=pw.mon, day=pw.day)))
+    hv = mg[(mg.operation == "HARV/KILL") & (mg.name == "sgbt") & mg.date.dt.year.isin([2018, 2020])]
+    out = {}
+    for u, t in HRU.items():
+        h = hv[hv.hru == u]
+        ratio = float((h.op_var / h.plant_bioms).mean())
+        b14 = float(pw[(pw.unit == u) & (pw.date == PLOT_HARVEST_2014)].bioms.iloc[0])
+        out[t] = {2014: ratio * b14 / 1000, **{d.year: v / 1000 for d, v in zip(h.date, h.op_var)}}
+    return out
+
+
 def pearson(a, b) -> float | None:
     a, b = np.asarray(a, float), np.asarray(b, float)
     ok = ~(np.isnan(a) | np.isnan(b))
@@ -64,7 +90,8 @@ def main() -> None:
     with FastRunner(TIO, trim_outputs=False) as fr:
         fr.run()
         mg = mgt_out(fr.workdir / "mgt_out.txt")
-        nb, ls, wb = (fr.read(t) for t in ("hru_nb_yr.txt", "hru_ls_yr.txt", "hru_wb_yr.txt"))
+        nb, ls, wb, pw = (fr.read(t) for t in ("hru_nb_yr.txt", "hru_ls_yr.txt", "hru_wb_yr.txt",
+                                                "hru_pw_day.txt"))
     mg["treatment"] = mg.hru.map(HRU)
     for df in (nb, ls, wb):
         df["treatment"] = df.unit.map(HRU)
@@ -92,13 +119,16 @@ def main() -> None:
     report["harvest"] = harvest.round(3).to_dict("records")
 
     # sugarbeet root DM by treatment: P2 Table 5 (2014/16/18/20, two fields) vs simulated
-    # 2018/2020 (2014 beets were not harvested; 2016 was potato on this field)
+    # 2014/2018/2020 on this field (2016 was potato here; see sugarbeet_root_dm)
     t5 = yl[(yl.year == 0) & (yl.source == "P2 Table 5")].set_index("treatment").yield_dm_mg_ha
-    sb = harvest[(harvest.crop == "sugarbeet") & harvest.year.isin([2018, 2020])]
-    sim_sb = sb.groupby("treatment").sim_yield_dm_t.mean()
+    sb_years = sugarbeet_root_dm(mg[mg.treatment.notna()].drop(columns="treatment"), pw)
+    sim_sb = pd.Series({t: sum(v.values()) / len(v) for t, v in sb_years.items()})
     report["sugarbeet_root_dm"] = {
         t: {"meas_t": float(t5[t]), "sim_t": float(sim_sb[t]),
-            "pct_err": float(100 * (sim_sb[t] / t5[t] - 1))} for t in HRU.values()}
+            "pct_err": float(100 * (sim_sb[t] / t5[t] - 1)),
+            "sim_by_year": {str(y): round(v, 2) for y, v in sb_years[t].items()},
+            "sim_t_2018_2020_only": float((sb_years[t][2018] + sb_years[t][2020]) / 2)}
+        for t in HRU.values()}
     report["sugarbeet_contrast"] = {
         "meas_fert_over_52A": float(t5["fert"] / t5["52A"]),
         "sim_fert_over_52A": float(sim_sb["fert"] / sim_sb["52A"]),

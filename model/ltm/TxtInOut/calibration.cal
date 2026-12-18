@@ -1,5 +1,5 @@
 calibration.cal: heat units to maturity per crop (Ai-SWAT-Plus fits), all HRUs
-8
+9
 NAME CHG_TYP VAL CONDS LYR1 LYR2 YEAR1 YEAR2 DAY1 DAY2 OBJ_TOT
 phu_mat absval 1664.6 1 0 0 0 0 0 0 3 1 2 3
 phu_plant = 0 barl
@@ -15,4 +15,5 @@ phu_mat absval 2983.7 1 0 0 0 0 0 0 3 1 2 3
 phu_plant = 0 alfa
 phu_mat absval 1792.1 1 0 0 0 0 0 0 3 1 2 3
 phu_plant = 0 corn
-n_act_frac absval 0.21556 0 0 0 0 0 0 0 0
+n_act_frac absval 0.25000 0 0 0 0 0 0 0 0
+manure_c_frac absval 0.05000 0 0 0 0 0 0 0 0

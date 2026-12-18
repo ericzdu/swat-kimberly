@@ -1,5 +1,5 @@
 {
-  "sw_frac": 0.7523,
+  "sw_frac": 0.7531,
   "pass_mm": 25.4,
   "efficiency": 1.0,
   "gross": true,
@@ -55,5 +55,5 @@
       "measured_events": 19
     }
   },
-  "fitted": "2026-10-27"
+  "fitted": "2026-11-22"
 }

@@ -41,6 +41,13 @@ PARAMS = LTM / "crop_params"
 DATA = ROOT / "data" / "ltm"
 
 TREATMENTS = {"52A": "52a", "fert": "fert", "control": "ctrl"}   # treatment -> tag; hru order
+#: --treatments all (2026-12-15): all eight P1 treatments in a separate model,
+#: model/ltm/TxtInOut_trt8 (management_trt8.csv). The first three HRUs are as above, so
+#: HRU 1-3 match the 3-treatment model; the experiments keep using TxtInOut.
+TREATMENTS_ALL = {**TREATMENTS, "36A": "36a", "18A": "18a", "52B": "52b", "36B": "36b",
+                  "18B": "18b"}
+MGMT_CSV = "management.csv"
+BUILD_JSON = "build.json"
 COMM = "ltm_comm"
 PLANTS = ("barl", "sgbt", "wwht", "pota", "ptbn", "alfa", "corn")
 CROP_PLANT = {"barley": "barl", "sugarbeet": "sgbt", "wheat": "wwht", "potato": "pota"}
@@ -182,7 +189,7 @@ def probe_dates() -> list[date]:
 
 def schedules(fert_p: str, probes: bool = True) -> tuple[dict[str, list], list[str], list[str]]:
     """Ops per treatment; plus the fertilizer.frt and irr.ops rows they reference."""
-    m = pd.read_csv(DATA / "management.csv")
+    m = pd.read_csv(DATA / MGMT_CSV)
     irr = pd.read_csv(DATA / "irrigation_daily.csv", parse_dates=["date"])
     # 2012 is auto-irrigated (HISTORY); measured events from 2013
     irr = irr[(irr.irr_mm > 0) & (irr.date.dt.year.between(START + 1, END))].reset_index(drop=True)
@@ -215,14 +222,18 @@ def schedules(fert_p: str, probes: bool = True) -> tuple[dict[str, list], list[s
             elif r.op == "tillage":
                 ops.append(_op("till", d, TILL[0]))
             elif r.op == "manure":
+                # one fertilizer.frt row per fall (composition per kg DM); every manured
+                # treatment applies it at its own rate (52A first, so the 3-treatment model
+                # is unchanged). management.csv carries manure rows for 52A only.
                 name = f"ltm{r.year}"
-                if trt == "52A":
-                    kg = r.dm_mg_ha * 1000
-                    frt.append(f"{name:<22}{r.min_n_kg_ha / kg:>10.6f}"
-                               f"{r.min_p_kg_ha / kg:>14.6f}"
-                               f"{r.org_n_kg_ha / kg:>14.6f}{(r.p_kg_ha - r.min_p_kg_ha) / kg:>14.6f}"
-                               f"{NH3_FRAC:>14.5f}{'null':>14}  LTM_dairy_drylot_{r.year}")
-                    ops.append(_op("fert", d, name, "broadcast", kg))
+                kg = r.dm_mg_ha * 1000
+                row = (f"{name:<22}{r.min_n_kg_ha / kg:>10.6f}"
+                       f"{r.min_p_kg_ha / kg:>14.6f}"
+                       f"{r.org_n_kg_ha / kg:>14.6f}{(r.p_kg_ha - r.min_p_kg_ha) / kg:>14.6f}"
+                       f"{NH3_FRAC:>14.5f}{'null':>14}  LTM_dairy_drylot_{r.year}")
+                if name not in {ln.split()[0] for ln in frt}:
+                    frt.append(row)
+                ops.append(_op("fert", d, name, "broadcast", kg))
             elif r.op == "fert":
                 n_tot = float(r.n_kg_ha)
                 if pd.isna(r.p_kg_ha):
@@ -329,6 +340,16 @@ def write_hrus() -> None:
 F_ACT_DEFAULT = 0.02
 
 
+#: condition variables used on calibration.cal's condition lines (not entries of their own)
+CAL_CONDITION_VARS = ("phu_plant",)
+
+
+def cal_entries(lines: list[str]) -> int:
+    """Number of parameter entries in calibration.cal lines (title, count, header, entries...):
+    every non-blank line after the header except condition lines."""
+    return sum(1 for ln in lines[3:] if ln.split() and ln.split()[0] not in CAL_CONDITION_VARS)
+
+
 def set_active_fraction(nut: str, cal: str, cal_parms: str, f: float) -> tuple[str, str, str]:
     """Return (nutrients.sol, calibration.cal, cal_parms.cal) with the active fraction = f."""
     lines = nut.splitlines()
@@ -337,9 +358,8 @@ def set_active_fraction(nut: str, cal: str, cal_parms: str, f: float) -> tuple[s
     lines[2] = "  ".join(p)
     nut = "\n".join(lines) + "\n"
     lines = [ln for ln in cal.splitlines() if ln.split()[:1] != ["n_act_frac"]]
-    n = sum(1 for ln in lines[3:] if ln.split() and ln.split()[0] in ("phu_mat",))
-    lines[1] = str(n + 1)
     lines.append(f"n_act_frac absval {f:.5f} 0 0 0 0 0 0 0 0")
+    lines[1] = str(cal_entries(lines))
     cal = "\n".join(lines) + "\n"
     lines = cal_parms.splitlines()
     if not any(ln.split()[:1] == ["n_act_frac"] for ln in lines[3:]):
@@ -348,17 +368,75 @@ def set_active_fraction(nut: str, cal: str, cal_parms: str, f: float) -> tuple[s
     return nut, cal, "\n".join(lines) + "\n"
 
 
+def set_orgn_min(bsn: str, value: float) -> str:
+    """Return parameters.bsn with the humus mineralisation rate orgn_min (bsn_prm%cmn) = value."""
+    lines = bsn.splitlines()
+    hdr, vals = lines[1].split(), lines[2].split()
+    vals[hdr.index("orgn_min")] = f"{value:.6f}"
+    lines[2] = "  ".join(vals)
+    return "\n".join(lines) + "\n"
+
+
+def set_rtof(cal: str, cal_parms: str, rtof: float) -> tuple[str, str]:
+    """Return (calibration.cal, cal_parms.cal) with the manure split rtof = rtof.
+
+    rtof (calibration name manure_c_frac, man_coef%rtof) is the share of manure organic N/P
+    that pl_fert.f90 puts in the fresh-residue pool; the rest goes to active humus."""
+    lines = [ln for ln in cal.splitlines() if ln.split()[:1] != ["manure_c_frac"]]
+    lines.append(f"manure_c_frac absval {rtof:.5f} 0 0 0 0 0 0 0 0")
+    lines[1] = str(cal_entries(lines))
+    cal = "\n".join(lines) + "\n"
+    lines = cal_parms.splitlines()
+    if not any(ln.split()[:1] == ["manure_c_frac"] for ln in lines[3:]):
+        lines.append(f"{'manure_c_frac':<27}{'bsn':>8}{0.0:>14.5f}{1.0:>14.5f}{'null':>18}  ")
+        lines[1] = str(int(lines[1]) + 1)
+    return cal, "\n".join(lines) + "\n"
+
+
 def apply_n_cycle() -> dict | None:
-    """Soil N-cycle fit (scripts/ltm_calibrate_n.py) if applied, else the engine defaults."""
+    """Soil N-cycle fit (scripts/ltm_calibrate_n.py) if applied, else the engine defaults.
+
+    Sets the active-humus fraction f and, if the fit carries them, orgn_min and the manure
+    split rtof (otherwise the base model's values / the engine default 0.5 stay)."""
     path = LTM / "n_cycle.json"
     fit = json.loads(path.read_text()) if path.is_file() else None
     f = fit["f_act"] if fit else F_ACT_DEFAULT
     nut, cal, cp = set_active_fraction((TIO / "nutrients.sol").read_text(),
                                        (TIO / "calibration.cal").read_text(),
                                        (TIO / "cal_parms.cal").read_text(), f)
+    if fit and "rtof" in fit:
+        cal, cp = set_rtof(cal, cp, fit["rtof"])
     for name, text in (("nutrients.sol", nut), ("calibration.cal", cal), ("cal_parms.cal", cp)):
         (TIO / name).write_text(text)
+    if fit and "orgn_min" in fit:
+        (TIO / "parameters.bsn").write_text(
+            set_orgn_min((TIO / "parameters.bsn").read_text(), fit["orgn_min"]))
     return fit
+
+
+#: Soil P model (user decision 2026-11-22). p_avail (bsn_prm%psp, the P availability index) is
+#: read only by the classic P model (soil_p = 0, nut_pminrl.f90: labile:active equilibrium
+#: ratio = psp / (1 - psp)); the base model's soil_p = 1 (Vadas & White, nut_pminrl2.f90) computes
+#: psp itself each day and ignores it. 0.75 ("~0.75") is above the editor's suggested 0.01-0.7;
+#: the classic routine has no cap on psp.
+P_MODEL = {"soil_p": 0, "p_avail": 0.75}
+
+
+def set_bsn_col(text: str, col: str, value: str) -> str:
+    """Return a one-row basin table (codes.bsn, parameters.bsn) with column col = value."""
+    lines = text.splitlines()
+    hdr, vals = lines[1].split(), lines[2].split()
+    vals[hdr.index(col)] = value
+    lines[2] = "  ".join(vals)
+    return "\n".join(lines) + "\n"
+
+
+def apply_p_model() -> dict:
+    codes = TIO / "codes.bsn"
+    codes.write_text(set_bsn_col(codes.read_text(), "soil_p", str(P_MODEL["soil_p"])))
+    bsn = TIO / "parameters.bsn"
+    bsn.write_text(set_bsn_col(bsn.read_text(), "p_avail", f"{P_MODEL['p_avail']:.5f}"))
+    return dict(P_MODEL)
 
 
 def write_time() -> None:
@@ -374,7 +452,14 @@ def main() -> None:
                     help="omit the 0-kg soil probes (to check they are inert)")
     ap.add_argument("--fert-p", choices=("mid", "lo", "hi"), default="mid",
                     help="fertiliser P for the 10 treatment-years only Table S1 has")
+    ap.add_argument("--treatments", choices=("3", "all"), default="3",
+                    help="3: model/ltm/TxtInOut (52A, fert, control; the experiments' model); "
+                         "all: the eight P1 treatments in model/ltm/TxtInOut_trt8")
     args = ap.parse_args()
+    global TIO, TREATMENTS, MGMT_CSV, BUILD_JSON
+    if args.treatments == "all":
+        TIO, TREATMENTS = LTM / "TxtInOut_trt8", TREATMENTS_ALL
+        MGMT_CSV, BUILD_JSON = "management_trt8.csv", "build_trt8.json"
 
     if TIO.exists():
         shutil.rmtree(TIO)
@@ -395,11 +480,12 @@ def main() -> None:
     write_plants(load_params())
     write_soil()
     n_fit = apply_n_cycle()
+    p_model = apply_p_model()
     write_management(args.fert_p, not args.no_probes)
     write_hrus()
     write_time()
-    (LTM / "build.json").write_text(json.dumps(
-        {"fert_p": args.fert_p, "probes": not args.no_probes, "n_cycle": n_fit, "start": START, "end": END, "treatments": TREATMENTS,
+    (LTM / BUILD_JSON).write_text(json.dumps(
+        {"fert_p": args.fert_p, "probes": not args.no_probes, "n_cycle": n_fit, "p_model": p_model, "start": START, "end": END, "treatments": TREATMENTS,
          "base": str(BASE.relative_to(ROOT)), "built": date.today().isoformat()}, indent=2) + "\n")
     print(f"built {TIO.relative_to(ROOT)} (fert P policy: {args.fert_p})")
 

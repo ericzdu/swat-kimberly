@@ -1,16 +1,84 @@
 {
-  "f_act": 0.21556,
-  "default_f_act": 0.02,
-  "orgn_min_kept": 0.0008,
-  "target_kg_ha": 72.0,
-  "target_years": [
-    2013,
-    2014,
-    2016,
-    2018,
-    2020
+  "f_act": 0.25,
+  "orgn_min": 0.0004755,
+  "rtof": 0.05,
+  "engine_patches": [
+    "lai_reset_on_cut",
+    "residue_mineralisation_output",
+    "tillage_soil_residue_mix",
+    "tmin5_mineralization"
   ],
-  "fitted": "2026-10-25",
-  "engine_runs": 11,
-  "source": "Leytem et al. 2024 sec. 3.5 (control/fertilizer net INs, non-residue years)"
+  "target": {
+    "what": "52A total mineralisation (act_nit_n + rsd_nitorg_n) over the buried-bag windows (2016 ends the day before the 20 Oct manure), mean 2013-2020",
+    "kg_ha": 209.8,
+    "source": "data/ltm/nmin.csv (W1 N Min; windows P1 Table 4)"
+  },
+  "compromise": "option A (user 2026-11-20): 52A exact, f capped at 0.25 (Ai-SWAT-Plus fr_hum_act range); rtof lowered (user 2026-11-21) under the 5 deg C threshold, then rtof 0.05 (user); control sugarbeet left biased; soil-NO3 contrast no longer matched",
+  "result": {
+    "per_treatment": {
+      "52A": {
+        "calendar_year_total": 342.0,
+        "apr_oct_total": 278.7,
+        "calendar_year_humus": 186.3,
+        "bag_total_mean": 209.8
+      },
+      "fert": {
+        "calendar_year_total": 222.2,
+        "apr_oct_total": 172.5,
+        "calendar_year_humus": 93.3,
+        "bag_total_mean": 129.6
+      },
+      "control": {
+        "calendar_year_total": 174.9,
+        "apr_oct_total": 134.7,
+        "calendar_year_humus": 91.8,
+        "bag_total_mean": 102.9,
+        "bag_total_non_residue_years": 88.0
+      }
+    },
+    "52A_bag_by_year": {
+      "2013": {
+        "sim": 188.4,
+        "meas": 134.5
+      },
+      "2014": {
+        "sim": 137.7,
+        "meas": 135.5
+      },
+      "2015": {
+        "sim": 327.3,
+        "meas": 317.5
+      },
+      "2016": {
+        "sim": 194.9,
+        "meas": 181.3
+      },
+      "2017": {
+        "sim": 251.1,
+        "meas": 284.9
+      },
+      "2018": {
+        "sim": 189.9,
+        "meas": 189.8
+      },
+      "2019": {
+        "sim": 224.9,
+        "meas": 291.5
+      },
+      "2020": {
+        "sim": 164.4,
+        "meas": 143.2
+      }
+    },
+    "control_sugarbeet_t": 10.02,
+    "control_sugarbeet_meas_t": 12.7
+  },
+  "check": {
+    "f": 0.2,
+    "orgn_min": 0.0005275,
+    "control_sugarbeet_t": 9.41
+  },
+  "fitted": "2026-11-20",
+  "engine_runs": 30,
+  "supersedes": "2026-11-20 fit (0 deg C engine; f 0.25, orgn_min 0.0005115, rtof 0.5)"
 }

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -66,9 +65,13 @@ def main() -> None:
                            if k in ("esco", "epco", "pet_co")}
             if shared is None:
                 shared = this_shared
-                for p in tio.iterdir():
+                # Record (do not copy) the engine the crop fits were made on. Since 2026-11-20
+                # model/ltm/engine carries two more patches (app/engine_patches: tillage residue
+                # mix, residue mineralisation output); copying here would silently revert them.
+                fit_h = hashlib.sha256()
+                for p in sorted(tio.iterdir()):
                     if p.name.startswith("swatplus_") and not p.name.endswith(".bak"):
-                        shutil.copy2(p, ENGINE_DIR / p.name)
+                        fit_h.update(p.name.encode() + p.read_bytes())
             elif this_shared != shared:
                 raise SystemExit(f"{code}: hydrology differs from the first crop: "
                                  f"{this_shared} vs {shared}")
@@ -91,6 +94,7 @@ def main() -> None:
         h.update(p.name.encode() + p.read_bytes())
     (OUT / "_shared.json").write_text(json.dumps(
         {"hydrology": shared, "engine_sha256": h.hexdigest()[:16],
+         "crop_fit_engine_sha256": fit_h.hexdigest()[:16],
          "engine_files": sorted(p.name for p in ENGINE_DIR.iterdir()),
          "aiswat_dir": str(ccm.AISWAT)}, indent=2) + "\n")
     print(f"shared hydrology {shared}; engine -> {ENGINE_DIR.relative_to(ROOT)}")

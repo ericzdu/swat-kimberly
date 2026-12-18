@@ -437,7 +437,7 @@ irr_demand                 hru         0         sprinkler     sprinkler_ilm    
 name                     conds      alts      acts       !ltm_bean_irr: LTM auto-irrigation
 ltm_bean_irr                 4         1         1  
 var                        obj   obj_num           lim_var            lim_op     lim_const      alt1  
-soil_water                 hru         0                fc                 *       0.75230         <  
+soil_water                 hru         0                fc                 *       0.75310         <  
 year_cal                   hru         0              null                 -    2012.00000         =  
 jday                       hru         0              null                 -     182.00000         >  
 jday                       hru         0              null                 -     263.00000         <  

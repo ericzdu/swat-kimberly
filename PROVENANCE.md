@@ -93,7 +93,8 @@ tables byte-identical with and without). Three treatments in one run equal each 
 (max |diff| 0.0); mixed annual rotations likewise (`tests/test_ltm.py`). Irrigation gate:
 simulated = measured 2013–2020 (`runs/ltm_validation.json`).
 
-**Soil N fit** (`scripts/ltm_calibrate_n.py`; user decision: soil parameters only). One
+**Soil N fit — superseded 2026-11-20** (see "Changes of 2026-11-20" below; this paragraph
+records the original method). (`scripts/ltm_calibrate_n.py`; user decision: soil parameters only). One
 parameter, the active-humus fraction f (`fr_hum_act` and `n_act_frac`, so the pool starts at
 equilibrium), root-found so the control HRU's humus mineralisation over the buried-bag
 windows matches [P1] §3.5's 72 kg N/ha (control/fertilizer, non-residue years). `orgn_min`
@@ -139,3 +140,139 @@ Source: email chain G. Richards / J. Li → E. Du (received 2026-10-27) with the
 - **Not used:** the corrected 2020 sugarbeet P uptake (68.5 kg/ha) is the collaborator's SWAT
   output, not a measurement (OPEN_ITEMS L15). [W4]'s harvest index/efficiency columns stay
   unused (Ai-SWAT-Plus harvest ops kept, rule 11b).
+
+### Changes of 2026-11-20 (engine patches; soil N refit on total mineralisation)
+
+Collaborator request (2026-11-19): calibrate N mineralisation as act_nit_n + 0.8·rsd_nitorg_n,
+~200 kg N/ha/yr under 52A. Findings, all verified in the 62.0.0 source and by sweeps
+(`scripts/ltm_nmin_joint.py`, `scripts/ltm_n_balance.py`, published N-mineralisation page in
+`ARTIFACTS.md`):
+
+- `rsd_decomp` (bsn rsdco) is inert: it only fills `plnt_decomp` = 0, and every crop sets its own.
+  `p_avail` is inert under `soil_p = 1` (Vadas & White computes psp itself).
+- `rsd_nitorg_n` was always 0 (rsd_decomp.f90 fills it, nut_nminrl.f90 zeroes it; soil-residue
+  decomposition never added). A mineral-N balance between soil probes showed ~190–240 kg N/ha/yr
+  of unreported mineralisation in every HRU, so the 2026-10-25 humus-only fit matched the wrong
+  quantity.
+- **Tillage bug** (`mgt_newtillmix_cswat0.f90` line 166; same in 62.0.1 and main): the mixed
+  residue pool was built from surface residue, then overwrote each tilled layer's soil residue.
+  Soil residue in the mixed share (roots, manure) was deleted, surface residue counted twice.
+  Manure is disked the day it is spread, so ~190 of the ~230 kg N/ha/yr that 52A manure's
+  residue half should mineralise was destroyed (perturbation runs, `runs/ltm_n_balance.json`).
+
+**Engine** (`model/ltm/engine`, both architectures): stock 62.0.0 + `app/engine_patches/`
+`lai_reset_on_cut` (existing) + `residue_mineralisation_output` (output only) +
+`tillage_soil_residue_mix`. Checks: rebuilding the existing engine from source reproduces every
+output byte for byte (arm64 gfortran 16.1.0; Linux Debian gfortran 12.2.0 in Docker, as
+built before); the output patch changes only `rsd_nitorg_n`/`rsd_laborg_p` (all other outputs
+byte-identical); patched arm64 and x86-64 agree to print precision (as the previous pair did).
+Reported residue mineralisation on the old physics (52A 224, fert 195, control 172 kg N/ha/yr)
+matches the probe balance (237/211/189, which also absorbs ≤ 6 of NH3 volatilisation).
+`scripts/ltm_crop_params.py` no longer copies the calibration/ engine over `model/ltm/engine`
+(it records its hash instead); `calibration/` keeps its own, unpatched engine.
+
+**Soil N refit** (`scripts/ltm_calibrate_n.py`, user decisions 2026-11-20). Target: 52A total
+mineralisation (act_nit_n + rsd_nitorg_n) over the buried-bag windows, mean 2013–2020 = measured
+209.8 kg N/ha (`data/ltm/nmin.csv`). The collaborator's calendar-year ~200 is unreachable
+(fall manure mineralises outside the bag season; calendar total 589 on the fixed engine).
+Second goal, control sugarbeet root DM 12.7 t/ha (P2 Table 5): no (orgn_min, f) meets both with
+rtof at its 0.5 default. Compromise A: 52A exact, f at the top of Ai-SWAT-Plus's fr_hum_act range
+(0.25), orgn_min root-found = 0.000512 (was f 0.21556, orgn_min 0.0008). Effect
+(`runs/ltm_validation.json`): control sugarbeet 8.18 t/ha in 2018/2020 (was 15.25), 10.79 over
+the like-for-like 2014/2018/2020 (−15 % vs measured 12.7; see below), fertilizer 16.90 (−5 %),
+52A 17.25 (0 %); held-out 2020 soil-NO3 contrast control/52A
+0.296 → 0.119 (measured 0.120), fert/52A 0.650 → 0.262 (0.292); 2013–2020 NO3 leached 52A
+1,389 → 1,834, fert 1,012 → 644, control 394 → 152 kg N/ha. Auto-irrigation trigger refitted:
+unchanged (sw_frac 0.7523). All v7 results predate this engine and fit.
+
+**Control N-shortage diagnosis (2026-11-20).** Daily stress (`hru_pw_day`): water,
+temperature and P stress are identical across treatments; only the control's N stress differs,
+rising from none (2013–2016) to 0.23/0.42/0.31/0.63 (2017–2020). Control humus mineralisation
+stays ~90–127 kg N/ha/yr while residue mineralisation falls 128/159/227 → 57/74/30/27/11 as the
+2012 spin-up beans and the unharvested 2014 beets decompose. Simulated plant N concentration
+matches measured 52A (1.6–1.9 % vs 1.5–2.0 %, except 2018's 0.82 % measured), and in-season
+supply already exceeds the bags (85 vs 72), so neither crop demand nor bag-window supply
+explains it. Most of the earlier −36 % was the comparison: P2 Table 5's 12.7 t/ha is the mean of
+2014/2016/2018/2020 over both fields (P2 §2.1 rotations; 2016 = north field), while
+`ltm_validate.py` used this field's 2018/2020 only. Now it uses 2014/2018/2020; 2014 = biomass on
+the plot-harvest date (P2 §2.6, 3 Oct 2014) × the simulated root/biomass ratio at the
+2018/2020 harvests (0.675–0.681). Result: 52A 17.25 (0 %), fert 16.90 (−5 %), control 10.79
+(−15 %).
+
+### Changes of 2026-11-21 (5 deg C mineralization threshold; refit with rtof 0.05)
+
+User request: SWAT+ lets humus and residue mineralize at any soil temperature above 0 deg C, and
+its temperature factor is floored at 0.1 (rate >= ~32 % of peak just above freezing). On the
+2026-11-20 model, 30 % of 52A's annual mineralization (163 kg N/ha/yr) happened at soil 0-5 deg C,
+and November (86 kg) and March (61) released more than July (37).
+
+**Engine:** fourth patch `app/engine_patches/tmin5_mineralization.patch` (plain threshold, user
+choice): humus mineralization, soil-residue decomposition (`nut_nminrl.f90`) and surface-residue
+decomposition (`rsd_decomp.f90`) only above 5 deg C; the active<->stable transfer and
+denitrification keep 0 deg C. Built with the threshold at 0 the patched code reproduces the
+previous engine on all 228 outputs; Mac and Linux agree to print precision. Effect at the old
+fit: winter release moved to spring (Dec-Feb 89 -> 19 kg/ha, Apr-Jun 129 -> 219), calendar total
+535 -> 525, 52A bag season 210 -> 293.
+
+**Bag windows:** the 2016 window (bags out 11 Nov) now ends the day before the 20 Oct manure,
+which the sealed bags could not receive (+92 kg in 2016, +12 on the 8-yr mean; user decision).
+
+**Refit** (`scripts/ltm_calibrate_n.py`; user decisions): f 0.25, rtof 0.05 (was the default 0.5),
+orgn_min 0.000476. Why rtof: under 5 deg C, refitting orgn_min alone (0.000106) starved the
+control (sugarbeet 4.4 t). Trade-off sweep, each refitted to 52A = 209.8:
+
+| rtof | r (52A by year) | NO3 control/52A (0.120) | fert/52A (0.292) | control sugarbeet (12.7) |
+|---|---|---|---|---|
+| 0 | 0.89 | 0.302 | 0.627 | 10.3 |
+| 0.05 (applied) | 0.89 | 0.278 | 0.586 | 10.0 |
+| 0.2 | 0.82 | 0.210 | 0.455 | 9.0 |
+| 0.4 | 0.64 | 0.122 | 0.286 | 6.7 |
+| 0.5 | 0.54 | 0.080 | 0.213 | 5.2 |
+
+The cause of the soil-NO3 change is rtof, not the threshold: at 5 deg C with rtof 0.5 and the old
+orgn_min the contrast stays 0.127 / 0.265. Result (`runs/ltm_validation.json`): 52A by-year r 0.89,
+RMSE 34 (was 0.54 / 61); sugarbeet 52A 0 %, fert −6 %, control −21 %; held-out 2020 soil-NO3
+contrast **no longer matched** (0.278 / 0.586 vs 0.120 / 0.292; accepted by the user); NO3
+leached 2013–2020 52A 899, fert 548, control 109 kg N/ha; calendar-year mineralization 52A 342,
+fert 222, control 175. Auto-irrigation sw_frac 0.7523 -> 0.7531.
+
+**Engine source (2026-11-21).** The patched SWAT+ source lives in
+`~/Desktop/projects/swatplus-62-patched` (branch `ai-swat-plus`: tag 62.0.0 + one commit per
+patch, commit message = patch header). `app/engine_patches/*.patch` are generated from it by
+`scripts/sync_engine_patches.sh`, which checks that 62.0.0 + the generated patches reproduces the
+branch's `src/` exactly. Regenerating changed only the headers: the code in all four patch files
+is identical to the files the installed engines were built from.
+
+### Changes of 2026-11-22 (soluble P model; calibration.cal entry count)
+
+**P model (user note: "phosphorus availability index should be changed to 0.75 ish").**
+`build_ltm.apply_p_model()` sets `codes.bsn` soil_p = 0 (classic P model, `nut_pminrl.f90`, the
+only routine that reads p_avail) and `parameters.bsn` p_avail = 0.75 (was 0.3, inert under
+soil_p = 1). 0.75 is above the editor's suggested 0.01-0.7; the classic routine has no cap.
+Effect (`runs/ltm_validation.json`): 52A Olsen-P trajectory r 0.853 -> 0.902; 52A solution P at
+the P2 Table 4 dates 304 -> 655 kg/ha; control/52A 0.45 -> 0.23 and fert/52A 0.50 -> 0.36
+(measured Olsen ratios 0.04 / 0.08); P leached 2013-2020 1.08 -> 1.80 kg/ha in every treatment;
+runoff soluble P 52A 0.13 -> 0.28. Yields, N and P uptake and all N results unchanged (52A bag
+mean 209.82, so no N refit); auto-irrigation trigger unchanged.
+
+**rsdco (user note):** no change. The basin `rsd_decomp` (rsdco) only fills `plnt_decomp` = 0 and
+every crop sets its own (0.05; alfalfa 0.01; crop parameters, rule 11b). "Fast N mineralization
+dialled down" is done by rtof 0.05 and the 5 deg C threshold (2026-11-21).
+
+**Fix:** `build_ltm.set_active_fraction` counted calibration.cal entries from its phu_mat lines
+only, so on a file already holding the manure_c_frac line the count excluded it and SWAT+ would
+silently ignore rtof. Both helpers now count every entry (`cal_entries`); the built file is
+byte-identical (9 entries).
+
+### Changes of 2026-12-17 (sequential experiments: pivot, recipes, corn N)
+
+- **Pivot 10 mm/day.** "Most center pivot irrigation systems in southern Idaho are designed to apply
+  6.5-7.5 gallons/minute/acre" (Hines & Neibling, University of Idaho Extension BUL 881,
+  https://objects.lib.uidaho.edu/uiext/uiext31492.pdf) = 8.8-10.1 mm/day gross. `chain.PIVOT_MM`.
+- **Recipes.** Mean over the trial years of each crop of `data/ltm/management_trt8.csv` (Leytem et al.
+  2024 Table 2 and Table S1). `chain.recipe_n_p`.
+- **Silage corn N.** Brown, Hart, Horneck & Moore 2010, PNW 615, Table 1 (non-manured soil), 25 ton/acre
+  column, at the spring-2020 0-60 cm NO3-N + NH4-N of Leytem et al. 2024. `chain.CORN_N`.
+- **Sugarbeet break.** "A minimum of a three-year rotation should be used" (University of Idaho
+  Extension, Rhizoctonia root and crown rot, https://www.uidaho.edu/extension/food/ipm/ag-pests/rhizoctonia;
+  read in a search excerpt, page not opened). `experiments/chain.BEET_GAP`.

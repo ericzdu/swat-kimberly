@@ -15,7 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /build
 RUN git clone --depth 1 --branch 62.0.0 https://github.com/swat-model/swatplus.git
 WORKDIR /build/swatplus
-# Project engine patches (engine_patches/*.patch), shared with calibration/model/TxtInOut's
+# Project engine patches (engine_patches/*.patch; generated from ~/Desktop/projects/
+# swatplus-62-patched by scripts/sync_engine_patches.sh, applied in alphabetical = commit order),
+# shared with calibration/model/TxtInOut's
 # builds so the app and the calibration run the same engine. lai_reset_on_cut: a hay cut
 # (biomass harvest) sets LAI and phuacc to 0 instead of the stock 0.5*HI*eff decline.
 COPY engine_patches/ /build/patches/
