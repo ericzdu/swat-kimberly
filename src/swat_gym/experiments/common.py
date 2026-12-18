@@ -23,6 +23,8 @@ MAX_FAILURE_FRAC = 0.01
 MIN_FAILURES = 3
 #: Objective assigned to a failed evaluation so CMA-ES ranks it last.
 FAILED = 1e30
+#: ``patience``: the smallest gain that counts as progress (score units, where practice is ~1).
+PLATEAU = 1e-4
 
 
 def _guarded(task):
@@ -48,7 +50,8 @@ def default_workers() -> int:
 
 
 def minimise(fn, x0, *, evals: int, windows=None, batched: bool = False, seed: int = 0,
-             workers: int = 1, sigma0: float = 0.25, label: str = "CMA-ES"):
+             workers: int = 1, sigma0: float = 0.25, label: str = "CMA-ES", pool=None,
+             patience: int | None = None):
     """Minimise a picklable objective over [0, 1]^n, evaluating each generation in parallel.
 
     ``fn(x)``, or with ``windows`` ``fn(x, window)`` averaged over windows; each
@@ -59,6 +62,8 @@ def minimise(fn, x0, *, evals: int, windows=None, batched: bool = False, seed: i
     ``x0`` is scored first and kept unless a candidate is strictly better, so a flat objective
     returns x0, not a random first candidate (its evaluation is not told to CMA-ES, so the
     search path is unchanged; it adds one candidate to the evaluation count).
+    ``pool``: use this running pool (shared between searches, left open) instead of ``workers``.
+    ``patience``: also stop once the best value has gained < PLATEAU over that many evaluations.
     Returns (best_x, n_evals, history of {evals, best_f, failed}). Deterministic given seed.
     """
     if batched and windows is None:
@@ -72,7 +77,9 @@ def minimise(fn, x0, *, evals: int, windows=None, batched: bool = False, seed: i
                                                      "seed": seed + 1, "verbose": -9})
     ws = [None] if windows is None else list(windows)
     best_x, best_f, history, failed, first_tb = x0, float("inf"), [], 0, None
-    pool = mp.get_context("spawn").Pool(workers) if workers > 1 else None
+    own = pool is None and workers > 1
+    if own:
+        pool = mp.get_context("spawn").Pool(workers)
     t0 = time.time()
 
     def scores(xs):
@@ -119,8 +126,13 @@ def minimise(fn, x0, *, evals: int, windows=None, batched: bool = False, seed: i
                             "failed": failed})
             print(f"  {label}: {es.countevals}/{evals} evals  best objective {best_f:.6g}  "
                   f"failed {failed}  {time.time() - t0:.0f}s", flush=True)
+            if patience:
+                then = [h["best_f"] for h in history
+                        if h["evals"] <= history[-1]["evals"] - patience]
+                if then and then[-1] - best_f < PLATEAU:
+                    break
     finally:
-        if pool:
+        if own:
             # join, not just close: a pool collected while its workers exit terminates them
             # before their runners delete their temp copies (2026-10-31: ~670 dirs leaked)
             pool.close()

@@ -14,11 +14,15 @@ L2. *Closed 2026-10-26.* Fertilizer P from Leytem et al. 2024 Table S1 (suppleme
 L3. *Closed 2026-10-25.* Crop operating costs escalated to mean 2022–2024 dollars with USDA
     NASS's index of prices paid by farmers (all farms, 2011=100; annual means 2017 106.93, 2019
     110.26, 2022–24 139.32): ×1.264 (2019 budgets), ×1.303 (potato, 2017). `ltm/econ.py`.
-L4. **Soil N cycle: one parameter fitted** (active-humus fraction f = fr_hum_act =
-    n_act_frac) to the control's measured mineralisation (72 kg N/ha, non-residue years). The
-    rate `orgn_min` is kept at 0.0008: at its 0.006 ceiling the default pool gives 33 of 72.
-    Residue/manure mineralisation is never reported by rev 62 (`nut_nminrl.f90`; cf. #12), so
-    manured plots have no comparator; simulated is whole-profile vs 0–60 cm bags.
+L4. **Soil N cycle (refit 2026-11-21; PROVENANCE "Changes of 2026-11-20" and "-21").** Engine
+    patches: tillage residue bug fixed, residue mineralization reported, and (2026-11-21) no
+    humus/residue N release below 5 deg C soil temperature. Fit: 52A total mineralization over
+    the bag windows (2016 clipped before the manure) = 209.8; f 0.25, rtof 0.05, orgn_min
+    0.000476; 52A by-year r 0.89. **Open:** (a) control sugarbeet −21 % (10.0 vs 12.7 t/ha,
+    like-for-like 2014/18/20): the control's residue N store runs out after 2016; (b) the
+    held-out spring-2020 soil-NO3 contrast is no longer matched (control/52A 0.28 vs 0.12):
+    rtof below ~0.4 locks manure N in stable humus; near 0.4 the contrast matches but control
+    sugarbeet falls to −47 %. User accepted (b) for the bag fit; collaborator to judge.
 L5. **Spring wheat runs on Ai-SWAT-Plus `wwht` parameters** (user decision); its calendar is
     already spring (emerge 3/1). Potato runs on Ai-SWAT-Plus `pota` as-is (Ai-SWAT-Plus flagged
     a failed canopy; user decision: copy and flag).
@@ -116,3 +120,22 @@ L20. *Decided 2026-10-30 (user).* **Run scope cut to ~6 h.** The v5 batch (8 see
     kept (`scripts/run_ltm.sh`). 4 seeds still meets rule 3 (≥ 3). Exp 1 reuses seeds 0–300 of
     the v5 run (same config). Same day: the retired GRACEnet code, models, data and docs moved
     to `legacy/` (runnable at commit c37710e); LTM outputs verified byte-identical before/after.
+
+L21. *Decided 2026-12-16/17 (user).* **Sequential experiments replace the three separate ones**
+    (`experiments/chain.py`; EXPERIMENTS.md). User: first of its kind, so keep them simple, show
+    that the engine works and find something, "rather than just exploiting the engine".
+    Triggers 0.80/0.90/0.95 are baselines, not searches; the measured replay keeps its logged
+    events; urea is one amount per season, capped at 1.5 x the trial's highest rate for the crop;
+    measured 52A normalises every scenario.
+    Implementation choices made 2026-12-17, **to confirm with the user**:
+    (a) Sugarbeet at most once in 3 years in searched rotations. Without it the yield strategy
+        grows beet every other year, because SWAT+ has no disease; train score 1.127 -> 1.120.
+        The trial's own rotation breaks the rule (beet in 2018 and 2020), so it is a filter only.
+    (b) No ES for rotation: the cycles are searched exhaustively, and the ES masks lack (a).
+    (c) ES only on the 52A cases; 18A / 52B / fert get the fixed search.
+    (d) Yield floor = the scenario's own default in the same window (extends L19's floor and the
+        2026-11-05 rescore to training).
+    (e) Silage corn N from PNW 615 Table 1 at each treatment's spring-2020 soil N, 25 ton/acre:
+        52A/36A/18A 0, 52B 23, 36B 50, 18B 32, fert 65 kg N/ha. One spring's test stands for all years.
+    (f) A crop gets its mean recipe in every season, including the trial's own crop-years.
+

@@ -1,5 +1,35 @@
 # Experiment runbook (LTM environment)
 
+## The sequential experiments (2026-12-17, current)
+
+```bash
+SMOKE=1 bash scripts/run_chain.sh                                       # tiny budgets
+perl -e 'use POSIX; setsid(); exec @ARGV' -- bash scripts/run_chain.sh  # full, detached
+STEPS=fixed WORKERS=4 bash scripts/run_chain.sh                         # no policies, 4 processes
+```
+
+Log `runs/ltm_chain.log` (ends `=== exit <code>`), stages `runs/ltm_chain/`, report `runs/ltm_chain.json`.
+A rerun reuses finished stages, so a run can be stopped and restarted; a search under way is lost.
+
+| Step | Question it answers | Method | Compared with |
+|---|---|---|---|
+| 0 response | Does the engine respond like a field? | none: one input varied at a time | the trial's 8 treatments |
+| 1 rotation | Which crop sequence? | all valid cycles of 1-4 years | trial rotation; the winner without the beet rule |
+| 2 water | When does water pay, and what leaches? | CMA-ES, monthly depths | auto triggers 0.80 / 0.90 / 0.95 |
+| 3 nitrogen | How much manure, how much urea? | CMA-ES, yearly amounts | 8 treatments, uniform manure rates |
+| 4 final | Does the N answer change under step 2's water? | CMA-ES | as step 3 |
+| 5 economics | What does it cost? | none: profit of every plan above | |
+
+Steps 1-2 run under 52A, 18A, 52B and fert; steps 3-4 on 52A's rotation. Searches stop at 215k
+HRU-episodes or after 3,000 evaluations that gain < 1e-4. Quote TEST numbers (`test`, `best_vs`).
+
+Before calling a result a finding, check three things: `practical` (farm-sized amounts) keeps the gain;
+the gain over the best simple rule is resolvable (`ci95_ess`); and the mechanism exists in SWAT+ (no
+disease, no N2O, leaching unvalidated on site). Rotations containing alfalfa get less manure because none
+is spread on a standing stand: say so next to any P or N2O benefit.
+
+The rest of this page describes the earlier three separate experiments (`experiments/ltm.py`).
+
 How to run the three experiments, what each row of a result means, and how long it takes.
 Background and claim bounds: `README.md`. Decisions and their dates: `OPEN_ITEMS.md`.
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from . import practice as _pr
+from .chain import pivot_passes, scenario_season, slot_days, urea_days
 from .practice import (ROTATION_GAP, ROTATION_NO_REPEAT, ALFA_STAND, CROPS, IRR_PASS_MM, MANURE_DAY,
                        MEASURED_IRR_EFF, N_PRODUCT, SPINUP_FERT, TRIAL_ROTATION, Season, _days_in, crop_season,
                        irr_months, manure, manure_kg, n_months, spinup_season, spinup_window,
@@ -37,6 +38,13 @@ class EpisodePlan:
     #: application efficiency of auto-irrigation and generated (monthly) schedules
     #: (practice.IRR_EFF at creation); measured daily events replay at MEASURED_IRR_EFF
     irr_eff: float = field(default_factory=lambda: _pr.IRR_EFF)
+    #: chain.py plans: a treatment's per-crop recipe (None = the trial's own seasons) ...
+    scenario: str | None = None
+    #: ... the pivot's auto-irrigation trigger, share of field-capacity water (None = the old
+    #: 25.4 mm rule, practice.AUTO_IRR) ...
+    trigger: float | None = None
+    #: ... and per season: None = the recipe's urea; else kg N/ha on the crop's urea days
+    urea: tuple = (None,) * SEASONS
 
 
 def season_irr_eff(plan: EpisodePlan, k: int) -> float:
@@ -49,6 +57,8 @@ def season_irr_eff(plan: EpisodePlan, k: int) -> float:
 def season_of(plan: EpisodePlan, k: int) -> Season:
     """Season k (1..8): the trial's own season when the plan grows the trial's crop."""
     crop = plan.crops[k - 1]
+    if plan.scenario is not None:
+        return scenario_season(plan.scenario, crop)
     return trial_season(k) if crop == TRIAL_ROTATION[k - 1] else crop_season(crop)
 
 
@@ -141,10 +151,13 @@ def render(plan: EpisodePlan, start: int, tag: str) -> tuple[list[str], list[str
                 add(year, "plnt", *s.plant, s.crop)
                 add(year, "hvkl", *s.harvest, s.crop, s.harv_op)
             # synthetic fertiliser
-            n_plan = plan.n_kg[k - 1]
+            n_plan, urea = plan.n_kg[k - 1], plan.urea[k - 1]
             for mon, day, prod, kg in s.fert:
-                if prod != N_PRODUCT or n_plan is None:
+                if prod != N_PRODUCT or (n_plan is None and urea is None):
                     add(year, "fert", mon, day, prod, "broadcast", kg)
+            if urea is not None and urea > 1e-9:
+                for mon, day in urea_days(s.crop):
+                    add(year, "fert", mon, day, N_PRODUCT, "broadcast", urea / len(urea_days(s.crop)))
             if n_plan is not None:
                 for mon, kg in zip(n_months(s), n_plan):
                     if kg > 1e-9:
@@ -153,6 +166,10 @@ def render(plan: EpisodePlan, start: int, tag: str) -> tuple[list[str], list[str
             i_plan = plan.irr_mm[k - 1]
             if plan.irr_auto:
                 auto += [(year, a, b) for a, b in s.irr_windows]
+            elif plan.scenario is not None:      # pivot schedule: mm per window month
+                for mon, mm in zip(slot_days(s.irr_windows, year), i_plan, strict=True):
+                    for day, depth in pivot_passes(s.irr_windows, year, mon, mm):
+                        irrigate(year, mon, day, depth, plan.irr_eff)
             elif i_plan is None and s.irr_daily is not None:
                 for mon, day, mm in s.irr_daily:
                     irrigate(year, mon, day, mm, MEASURED_IRR_EFF)

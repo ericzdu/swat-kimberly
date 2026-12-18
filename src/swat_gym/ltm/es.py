@@ -26,6 +26,7 @@ import numpy as np
 
 from ..engine import EngineError
 from ..experiments.common import MAX_FAILURE_FRAC, MIN_FAILURES
+from .chain import lever_of
 from .env import OBS_DIM, run_policy
 from .econ import LtmPrices
 from .practice import CROPS, decisions
@@ -69,7 +70,7 @@ def centered_ranks(x: np.ndarray) -> np.ndarray:
 
 
 def out_dim(lever: str) -> int:
-    return len(CROPS) if lever == "R" else 1
+    return len(CROPS) if lever_of(lever) == "R" else 1
 
 
 def shapes(lever: str) -> list[tuple[int, int]]:
@@ -184,11 +185,15 @@ def es_seed(args) -> dict:
     log, snaps, curve = [], [], []
     tally = {"planned": n_gens * P, "failed": 0, "crashed_batches": 0, "kept": 0,
              "first_error": None}
-    batched = "mixed" if lever == "R" else True   # alfalfa plans run alone (runner docstring)
+    is_r = lever_of(lever) == "R"
+    # R: alfalfa plans run alone (runner docstring). One shared rotation batches to within 0.001 kg
+    # P/ha (tests/test_chain.py), and the picked policy is re-run alone (test_r) below.
+    batched = "mixed" if is_r else True
+    threads = None if isinstance(lever, str) else 1
     t0 = time.time()
     # R: discrete plans repeat across the population and generations -> replay cached outputs
-    cache = 1024 if lever == "R" else 0
-    with LtmRunner(P, batched=batched, cache=cache) as run_r, \
+    cache = 1024 if is_r else 0
+    with LtmRunner(P, batched=batched, cache=cache, threads=threads) as run_r, \
             LtmRunner(1, batched=True, cache=cache) as test_r:
         for gen in range(1, n_gens + 1):
             eps = rng.standard_normal((P // 2, theta.size))

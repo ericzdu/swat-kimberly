@@ -166,7 +166,7 @@ class Reference:
     ry: float
     terms: dict
     crop_ref: dict
-    floor: float | None = None
+    floor: float | dict | None = None      #: dict: {str(window start): floor} (chain.py)
 
     def __post_init__(self) -> None:
         low = {c: v for c, v in self.crop_ref.items() if v < 1e-3}
@@ -196,8 +196,9 @@ class Reference:
         sust = float(np.mean([ep[k] / self.terms[k] for k in TERMS]))
         ry = self.ry_of(ep)
         s = w * ry / self.ry - (1.0 - w) * sust
-        if w == 0.0 and self.floor is not None and ry < self.floor:
-            s -= FLOOR_PENALTY * (self.floor - ry) / self.ry
+        floor = self.floor[str(ep["start"])] if isinstance(self.floor, dict) else self.floor
+        if w == 0.0 and floor is not None and ry < floor:
+            s -= FLOOR_PENALTY * (floor - ry) / self.ry
         return s
 
     def key(self) -> dict:

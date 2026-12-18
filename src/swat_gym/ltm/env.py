@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .chain import lever_of
 from .practice import (ALFA_STAND, CROPS, N_MONTH_MAX, ROTATION_GAP, ROTATION_NO_REPEAT,
                        TRIAL_ROTATION, decisions, irr_cap, irr_months, measured_x, n_amount,
                        n_months, trial_season)
@@ -75,6 +76,8 @@ def _stand_len(crops: list[str]) -> int:
 
 def plan_from_x(lever: str, x: np.ndarray, t_done: int | None = None) -> EpisodePlan:
     """Unit-box decision vector (R: crop indices) -> plan; decisions >= t_done undecided."""
+    if not isinstance(lever, str):           # chain.Case
+        return lever.plan(x, t_done)
     ds = decisions(lever)
     t_done = len(ds) if t_done is None else t_done
     probes = ds
@@ -111,7 +114,9 @@ class Episode:
     """One closed-loop episode; the runner is supplied by the caller."""
 
     def __init__(self, lever: str) -> None:
-        self.lever = lever
+        self.case = lever                    #: a lever letter or a chain.Case
+        self.lever = lever_of(lever)
+        self.crops = TRIAL_ROTATION if isinstance(lever, str) else lever.crops
         self.ds = decisions(lever)
         self.x0 = measured_x(lever)
         self.reset(0)
@@ -149,7 +154,7 @@ class Episode:
                                  f"{self.ds[self.t].k} after {self.chosen}")
             self.chosen.append(CROPS[int(value)])
         self.x[self.t] = value
-        return plan_from_x(self.lever, self.x, self.t + 1)
+        return plan_from_x(self.case, self.x, self.t + 1)
 
     def observe(self, out: dict) -> np.ndarray:
         self.out = out
@@ -168,7 +173,7 @@ class Episode:
         if self.lever == "R":
             crop = self.chosen[-1] if self.chosen else None
         else:
-            crop = TRIAL_ROTATION[d.k - 1] if d.k >= 1 else None
+            crop = self.crops[d.k - 1] if d.k >= 1 else None
         if crop:
             o[7 + CROPS.index(crop)] = 1.0
         o[13:23] = self._state(d)

@@ -341,6 +341,8 @@ def irr_cap() -> dict[int, float]:
 
 def decisions(lever: str) -> tuple[Decision, ...]:
     """Decision points of a lever, in calendar order (one env step each)."""
+    if not isinstance(lever, str):           # chain.Case
+        return lever.decisions()
     out: list[Decision] = []
     if lever == "R":
         return tuple(Decision(k, "crop", 1, 2) for k in range(1, SEASONS + 1))
@@ -360,6 +362,8 @@ def decisions(lever: str) -> tuple[Decision, ...]:
 
 def measured_x(lever: str) -> np.ndarray:
     """The measured practice's value at every decision (the zero-policy / CMA-ES start)."""
+    if not isinstance(lever, str):           # chain.Case
+        return lever.x0()
     xs = []
     caps = irr_cap()
     for d in decisions(lever):

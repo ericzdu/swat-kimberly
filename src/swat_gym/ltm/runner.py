@@ -14,12 +14,14 @@ import tempfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import SimpleQueue
 
 import pandas as pd
 
 from ..fastrunner import FastRunner
 from ..manifest import input_files
 from ..printprt import trim
+from .chain import PIVOT_MM
 from .practice import AUTO_IRR, TXTINOUT, auto_op
 from .render import EpisodePlan, render
 from .windows import WINDOW_LEN
@@ -106,17 +108,28 @@ def _dtl_row(var, obj, obj_num, lim_var, lim_op, const, alts) -> str:
             + "".join(f"{a:>10}" for a in alts) + "  \n")
 
 
-def irr_table(name: str, windows: list[tuple[int, int, int]], op: str) -> str:
+def auto_rule(plan: EpisodePlan) -> tuple[float, float, float, str]:
+    """(trigger, mm per pass, efficiency, irr.ops name) of a plan's auto-irrigation."""
+    if plan.trigger is not None:
+        return plan.trigger, PIVOT_MM, plan.irr_eff, "ltm_pivot"
+    return AUTO_IRR["sw_frac"], AUTO_IRR["mm"], plan.irr_eff, auto_op(plan.irr_eff)
+
+
+def irr_table(name: str, windows: list[tuple[int, int, int]], op: str,
+              sw_frac: float | None = None, mm: float | None = None) -> str:
     """Soil-water-triggered irrigation, one alternative per (year, first doy, last doy).
 
     Conditioned on calendar year + day of year, never on the plant: rev 62 resolves dtl
     plant conditions to the community's first plant (memory: dtl-plant-conditions)."""
-    if AUTO_IRR["sw_frac"] is None:
+    sw_frac = AUTO_IRR["sw_frac"] if sw_frac is None else sw_frac
+    if sw_frac is None:
         raise RuntimeError("auto-irrigation trigger not fitted: run scripts/ltm_fit_auto_irr.py")
-    return _irr_table(name, windows, AUTO_IRR["sw_frac"], op)
+    return _irr_table(name, windows, sw_frac, op, mm)
 
 
-def _irr_table(name: str, windows: list[tuple[int, int, int]], sw_frac: float, op: str) -> str:
+def _irr_table(name: str, windows: list[tuple[int, int, int]], sw_frac: float, op: str,
+               mm: float | None = None) -> str:
+    mm = AUTO_IRR["mm"] if mm is None else mm
     n = len(windows)
     # "*": target = sw_frac x the profile's field-capacity water ("-" would be FC - sw_frac mm)
     body = _dtl_row("soil_water", "hru", 0, "fc", "*", sw_frac, ["<"] * n)
@@ -132,7 +145,7 @@ def _irr_table(name: str, windows: list[tuple[int, int, int]], sw_frac: float, o
             + f"{'act_typ':<22}{'obj':>8}{'obj_num':>10}{'name':>18}{'option':>18}{'const':>14}"
               f"{'const2':>14}{'fp':>18}  outcome\n"
             + f"{'irr_demand':<27}{'hru':>3}{0:>10}{'sprinkler':>18}{op:>18}"
-              f"{AUTO_IRR['mm']:>14.5f}{20.0:>14.5f}{'unlim':>18}  " + "".join(f"{'y':<4}" for _ in range(n))
+              f"{mm:>14.5f}{20.0:>14.5f}{'unlim':>18}  " + "".join(f"{'y':<4}" for _ in range(n))
             + "\n")
 
 
@@ -178,10 +191,12 @@ def read_mgt(path: Path) -> pd.DataFrame:
 class LtmRunner:
     """Not thread/process safe; one per worker."""
 
-    def __init__(self, k: int, batched: bool | str = True, cache: int = 0) -> None:
+    def __init__(self, k: int, batched: bool | str = True, cache: int = 0,
+                 threads: int | None = None, src: Path = TXTINOUT) -> None:
         """``cache``: remember the outputs of up to this many (plan, window, last year) runs
         and replay them instead of re-running (SWAT+ is deterministic; Exp 1's discrete plans
-        repeat constantly). Budget accounting (``n_hru_runs``) counts replays too."""
+        repeat constantly). Budget accounting (``n_hru_runs``) counts replays too. ``threads``:
+        single-HRU runs at once (default k; 1 inside pool workers). ``src``: the model."""
         self.k = int(k)
         self.cache_size = int(cache)
         self._cache: dict = {}
@@ -192,12 +207,12 @@ class LtmRunner:
         root = Path(self._tmp.name)
         self.batch_runner = None
         if self.batched or self.mixed:
-            make_dir(root / "T", self.k)
+            make_dir(root / "T", self.k, src)
             self.batch_runner = FastRunner(root / "T", trim_outputs=False, editable=EDITABLE)
         if not self.batched:
-            make_dir(root / "S", 1)
+            make_dir(root / "S", 1, src)
             self.singles = [FastRunner(root / "S", trim_outputs=False, editable=EDITABLE)
-                            for _ in range(self.k)]
+                            for _ in range(self.k if threads is None else threads)]
         else:
             self.singles = []
         self.runners = ([self.batch_runner] if self.batch_runner else []) + self.singles
@@ -206,7 +221,7 @@ class LtmRunner:
         self.irr_base = "\n".join(ln for ln in _rows(tpl / "irr.ops")
                                   if not ln.split()[:1] or not ln.split()[0].startswith(("e", "ltm_auto")))
         self.dtl_base = (tpl / "lum.dtl").read_text()
-        self._pool = ThreadPoolExecutor(self.k) if self.singles and self.k > 1 else None
+        self._pool = ThreadPoolExecutor(len(self.singles)) if len(self.singles) > 1 else None
         self.n_hru_runs = 0
 
     def _edits(self, plans: Sequence[EpisodePlan], start: int, offset: int = 0,
@@ -217,16 +232,17 @@ class LtmRunner:
             autos = []
             if auto:
                 name = f"ltm_irr_k{i}"
-                tables.append(irr_table(name, auto, auto_op(plan.irr_eff)))
-                effs.add(plan.irr_eff)
+                sw, mm, eff, op = auto_rule(plan)
+                tables.append(irr_table(name, auto, op, sw, mm))
+                effs.add((op, mm, eff))
                 autos = [f"{'':>48}{name:<18}"]
             sch.append(f"{f'ltm_k{i}':<34}{len(lines):>6}{len(autos):>11}  \n"
                        + "".join(a + "\n" for a in autos) + "\n".join(lines) + "\n")
             irr += irr_rows
         dtl = self.dtl_base
         if tables:
-            for eff in sorted(effs):
-                irr.append(f"{auto_op(eff):<22}{AUTO_IRR['mm']:>8.5f}{eff:>14.5f}"
+            for op, mm, eff in sorted(effs):
+                irr.append(f"{op:<22}{mm:>8.5f}{eff:>14.5f}"
                            + f"{0.0:>14.5f}" * 5 + "  ltm_auto_irrigation_pass")
             head, count, rest = dtl.split("\n", 2)
             dtl = f"{head}\n{int(count.strip()) + len(tables)}\n{rest}".rstrip("\n") + "\n" + "".join(tables)
@@ -273,10 +289,17 @@ class LtmRunner:
             for i, o in zip(annual, self._batch([plans[i] for i in annual], start, last)):
                 out[i] = o
 
+        free: SimpleQueue = SimpleQueue()
+        for fr in self.singles:
+            free.put(fr)
+
         def one(j, i):
-            fr = self.singles[j]
-            fr.run(self._edits([plans[i]], start, last=last))
-            return i, self._read(fr)
+            fr = free.get()
+            try:
+                fr.run(self._edits([plans[i]], start, last=last))
+                return i, self._read(fr)
+            finally:
+                free.put(fr)
 
         jobs = list(enumerate(single))
         res = map(lambda a: one(*a), jobs) if self._pool is None else \
